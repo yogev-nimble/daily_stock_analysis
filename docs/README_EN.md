@@ -134,6 +134,7 @@ News search strongly improves sentiment, announcements, events, and catalyst qua
 | `BRAVE_API_KEYS` | Brave Search, privacy-first search and US-stock news enrichment | Optional |
 | `MINIMAX_API_KEYS` | MiniMax, structured search results | Optional |
 | `SEARXNG_BASE_URLS` | Self-hosted SearXNG instances for quota-free fallback | Optional |
+| `WEBROUTER_ENABLED` | [WebRouter](https://github.com/Nimbleway/webrouter): keyless news search fallback, set `true` to enable | Optional |
 
 More search providers, social sentiment, and fallback behavior are in [Search Configuration](./full-guide_EN.md#search-service-configuration).
 

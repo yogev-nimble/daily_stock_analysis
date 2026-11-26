@@ -134,6 +134,7 @@
 | `BRAVE_API_KEYS` | Brave Search：隐私优先，美股资讯补强 | 可选 |
 | `MINIMAX_API_KEYS` | MiniMax：结构化搜索结果 | 可选 |
 | `SEARXNG_BASE_URLS` | SearXNG 自建实例：无配额兜底，适合私有部署 | 可选 |
+| `WEBROUTER_ENABLED` | [WebRouter](https://github.com/Nimbleway/webrouter)：无需 API Key 的新闻搜索兜底，设为 `true` 启用 | 可选 |
 
 更多搜索源、社交舆情和降级规则见 [搜索服务配置](docs/full-guide.md#搜索服务配置)。
 

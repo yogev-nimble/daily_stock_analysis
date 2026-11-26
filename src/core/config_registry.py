@@ -1290,6 +1290,20 @@ _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "validation": {},
         "display_order": 53,
     },
+    "WEBROUTER_ENABLED": {
+        "title": "WebRouter Search",
+        "description": "Use WebRouter as the last news search fallback. Needs no API key; requires the webrouter package. Default: false.",
+        "category": "data_source",
+        "data_type": "boolean",
+        "ui_control": "switch",
+        "is_sensitive": False,
+        "is_required": False,
+        "is_editable": True,
+        "default_value": "false",
+        "options": [],
+        "validation": {},
+        "display_order": 54,
+    },
     "ENABLE_REALTIME_QUOTE": {
         "title": "Enable Realtime Quote",
         "description": "Enable realtime market quotes. Disable to only use historical close prices.",
@@ -5056,6 +5070,14 @@ _FIELD_HELP_METADATA: Dict[str, Dict[str, Any]] = {
         ],
         "docs": _DOC_FULL_GUIDE_SEARCH,
         "warning_codes": ["public_instance_stability"],
+    },
+    "WEBROUTER_ENABLED": {
+        "help_key": "settings.data_source.search_api_keys",
+        "examples": [
+            "WEBROUTER_ENABLED=false",
+            "WEBROUTER_ENABLED=true",
+        ],
+        "docs": _DOC_FULL_GUIDE_SEARCH,
     },
     "BIAS_THRESHOLD": {
         "help_key": "settings.data_source.BIAS_THRESHOLD",

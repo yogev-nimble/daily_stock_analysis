@@ -6,7 +6,7 @@ A股自选股智能分析系统 - 搜索服务模块
 
 职责：
 1. 提供统一的新闻搜索接口
-2. 支持 Bocha、Tavily、Brave、SerpAPI、SearXNG 多种搜索引擎
+2. 支持 Bocha、Tavily、Brave、SerpAPI、SearXNG、WebRouter 多种搜索引擎
 3. 多 Key 负载均衡和故障转移
 4. 搜索结果缓存和格式化
 """
@@ -2261,6 +2261,129 @@ class SearXNGSearchProvider(BaseSearchProvider):
         )
 
 
+class WebRouterSearchProvider(BaseSearchProvider):
+    """
+    WebRouter 搜索（开源 Python 库，无需 API Key 即可使用）
+
+    特点：
+    - 通过 `webrouter` 库访问多个搜索后端，失败、限流或空结果时自动切换下一个后端
+    - 不配置任何 Key 时使用免费后端（You.com MCP、Exa MCP）；在环境变量中配置
+      EXA_API_KEY / YOU_API_KEY / PERPLEXITY_API_KEY / PARALLEL_API_KEY 后，
+      对应的付费后端会排在免费后端之前
+    - 后端链只包含会返回发布日期的后端，保证结果能通过新闻时效过滤
+
+    文档：https://docs.webrouter.net
+    """
+
+    # 未配置 Key 的成员会被 WebRouter 自动跳过；顺序为付费后端优先、免费后端兜底。
+    SEARCH_CHAIN = ["exa", "you", "perplexity", "parallel", "you-mcp", "exa-mcp"]
+    TIMEOUT_SECONDS = 20
+
+    def __init__(self) -> None:
+        super().__init__([], "WebRouter")
+        self._router: Any = None
+        self._router_lock = threading.Lock()
+        try:
+            import web_router  # noqa: F401
+            self._installed = True
+        except ImportError:
+            self._installed = False
+            logger.warning("WEBROUTER_ENABLED is set but the webrouter package is not installed (pip install webrouter)")
+
+    @property
+    def is_available(self) -> bool:
+        return self._installed
+
+    def _get_router(self) -> Any:
+        with self._router_lock:
+            if self._router is None:
+                from web_router import WebRouter
+
+                self._router = WebRouter(provider_config={"auto": {"chain": {"search": list(self.SEARCH_CHAIN)}}})
+            return self._router
+
+    @staticmethod
+    def _recency(days: int) -> str:
+        if days <= 1:
+            return "day"
+        if days <= 7:
+            return "week"
+        if days <= 30:
+            return "month"
+        return "year"
+
+    def _do_search(self, query: str, api_key: str, max_results: int, days: int = 7) -> SearchResponse:
+        """WebRouter 不使用本项目的 Key 轮询，实际逻辑见 search()。"""
+        return self.search(query, max_results=max_results, days=days)
+
+    def search(self, query: str, max_results: int = 5, days: int = 7) -> SearchResponse:
+        """执行 WebRouter 搜索（按 SEARCH_CHAIN 依次尝试后端）"""
+        start_time = time.time()
+        if not self._installed:
+            return SearchResponse(
+                query=query,
+                results=[],
+                provider=self.name,
+                success=False,
+                error_message="未安装 webrouter（pip install webrouter）",
+            )
+
+        from web_router import WebRouterError
+
+        try:
+            response = self._get_router().search(
+                query,
+                max_results=max_results,
+                recency=self._recency(days),
+                timeout=self.TIMEOUT_SECONDS,
+                data_apis=False,
+            )
+        except Exception as e:
+            logger.warning("[WebRouter] Search '%s' failed: %s", query, e)
+            error_msg = str(e) if isinstance(e, WebRouterError) else f"未知错误: {e}"
+        else:
+            return self._to_search_response(query, response, max_results, start_time)
+
+        return SearchResponse(
+            query=query,
+            results=[],
+            provider=self.name,
+            success=False,
+            error_message=error_msg,
+            search_time=time.time() - start_time,
+        )
+
+    def _to_search_response(self, query: str, response: Any, max_results: int, start_time: float) -> SearchResponse:
+        """将 WebRouter 结果转换为本项目的 SearchResponse"""
+        results = []
+        for item in response.results[:max_results]:
+            url = item.url or ""
+            results.append(SearchResult(
+                title=item.title or "",
+                snippet=(item.description or item.content or "")[:500],
+                url=url,
+                source=urlparse(url).netloc.replace("www.", "") or "未知来源",
+                published_date=item.published_date,
+            ))
+
+        search_response = SearchResponse(
+            query=query,
+            results=results,
+            provider=self.name,
+            success=True,
+            search_time=time.time() - start_time,
+        )
+        search_response.mark_retrieved()
+        logger.info(
+            "[WebRouter] Search '%s' succeeded via %s, %s results in %.2fs",
+            query,
+            response.provider,
+            len(results),
+            search_response.search_time,
+        )
+        return search_response
+
+
 class SearchService:
     """
     搜索服务
@@ -2438,6 +2561,7 @@ class SearchService:
         searxng_timeout_seconds: Optional[int] = None,
         news_max_age_days: int = 3,
         news_strategy_profile: str = "short",
+        webrouter_enabled: bool = False,
     ):
         """
         初始化搜索服务
@@ -2453,6 +2577,7 @@ class SearchService:
             searxng_public_instances_enabled: 未配置自建实例时，是否自动使用公共 SearXNG 实例
             news_max_age_days: 新闻最大时效（天）
             news_strategy_profile: 新闻窗口策略档位（ultra_short/short/medium/long）
+            webrouter_enabled: 是否启用 WebRouter 搜索（无需 Key，作为最后的兜底渠道）
         """
         self._constructor_kwargs: Dict[str, Any] = {
             "bocha_keys": list(bocha_keys or []),
@@ -2466,6 +2591,7 @@ class SearchService:
             "searxng_timeout_seconds": searxng_timeout_seconds,
             "news_max_age_days": int(news_max_age_days),
             "news_strategy_profile": news_strategy_profile,
+            "webrouter_enabled": bool(webrouter_enabled),
         }
         self._providers: List[BaseSearchProvider] = []
         self.news_max_age_days = max(1, news_max_age_days)
@@ -2528,6 +2654,13 @@ class SearchService:
                 logger.info("Configured SearXNG search with %s self-hosted instance(s)", len(searxng_base_urls))
             else:
                 logger.info("Enabled SearXNG public instance auto-discovery mode")
+
+        # 8. WebRouter（无需 Key 的兜底渠道，需安装 webrouter）
+        if webrouter_enabled:
+            webrouter_provider = WebRouterSearchProvider()
+            if webrouter_provider.is_available:
+                self._providers.append(webrouter_provider)
+                logger.info("Enabled WebRouter search")
 
         if not self._providers:
             logger.warning("No search capability configured; news search will be unavailable")
@@ -5187,6 +5320,7 @@ def get_search_service() -> SearchService:
                     searxng_timeout_seconds=getattr(config, "searxng_timeout_seconds", None),
                     news_max_age_days=config.news_max_age_days,
                     news_strategy_profile=getattr(config, "news_strategy_profile", "short"),
+                    webrouter_enabled=getattr(config, "webrouter_enabled", False),
                 )
     
     return _search_service
